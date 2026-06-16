@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Downloads & output
+downloads/
+Output/*.mp4
+
+# Config with API keys (generated at runtime)
+config.json
+
+# OS
+.DS_Store
+Thumbs.db
