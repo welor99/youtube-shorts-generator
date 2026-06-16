@@ -69,7 +69,7 @@ class ShortsEditor:
 
         for c in (video, final, audio):
             c.close()
-        self._progress(100, f"Done! → {out_path}")
+        self._progress(100, "Done! Saved to: " + out_path)
         return out_path
 
     # ------------------------------------------------------------------
@@ -241,7 +241,7 @@ class ShortsEditor:
             return np.array(mk, dtype=np.float64) / 255.0
 
         color_clip = VideoClip(_color_frame, duration=dur)
-        mask_clip = VideoClip(_mask_frame, duration=dur)
+        mask_clip = VideoClip(_mask_frame, duration=dur, ismask=True)
         color_clip = color_clip.set_mask(mask_clip)
         return color_clip
 
