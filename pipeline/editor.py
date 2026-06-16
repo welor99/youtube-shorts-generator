@@ -1,9 +1,5 @@
-"""
-Video editor — crops to 9:16 with face-tracking, burns TikTok-style
-animated subtitles, and renders the final Short.
-"""
-
 import os
+import subprocess
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import cv2
@@ -11,9 +7,25 @@ from moviepy.editor import VideoFileClip, AudioFileClip, CompositeVideoClip, Vid
 from pathlib import Path
 
 
-class ShortsEditor:
-    """Crops, adds subtitles, and exports the finished Short."""
+def _find_ffmpeg():
+    candidates = [
+        r"C:\Python314\Lib\site-packages\imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v7.1.exe",
+        r"C:\Users\Admin\AppData\Local\Temp\opencode\ffmpeg\ffmpeg.exe",
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    for p in os.environ.get("PATH", "").split(os.pathsep):
+        exe = os.path.join(p.strip('"'), "ffmpeg.exe")
+        if os.path.exists(exe):
+            return exe
+    return "ffmpeg"
 
+
+FFMPEG = _find_ffmpeg()
+
+
+class ShortsEditor:
     TARGET_W = 720
     TARGET_H = 1280
 
@@ -25,150 +37,150 @@ class ShortsEditor:
             cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
         )
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
-
-    def create_short(self, video_path, audio_path, segments, segment_info, style="Educational"):
-        """Produce the final .mp4 Short."""
+    def create_short(self, video_path, audio_path, segments, segment_info, style="Educational", subtitle_opts=None):
         start, end = segment_info['start'], segment_info['end']
         title = segment_info['title']
+        opts = subtitle_opts or {}
 
-        self._progress(76, "Loading video…")
-        video = VideoFileClip(video_path)
+        self._progress(76, "Cutting clip with ffmpeg...")
+        cut_path = str(self.output_dir / "_cut.mp4")
+        self._cut_clip(video_path, start, end, cut_path)
 
-        self._progress(78, "Trimming to selected segment…")
-        clip = video.subclip(start, end)
+        self._progress(80, "Smart-cropping to 9:16 portrait...")
+        cropped_path = str(self.output_dir / "_cropped.mp4")
+        self._reframe_vertical(cut_path, cropped_path)
 
-        self._progress(80, "Smart-cropping to 9:16 portrait…")
-        clip = self._smart_crop(clip)
+        self._progress(85, "Generating animated subtitles...")
+        subs = self._create_subtitles(segments, start, end, (self.TARGET_W, self.TARGET_H), opts)
 
-        self._progress(85, "Generating animated subtitles…")
-        subs = self._create_subtitles(segments, start, end, (self.TARGET_W, self.TARGET_H))
-
-        self._progress(90, "Compositing video + subtitles…")
-        final = CompositeVideoClip([clip, subs])
-
-        self._progress(92, "Rendering final MP4…")
+        self._progress(90, "Compositing video + subtitles...")
+        clip = VideoFileClip(cropped_path)
         audio = AudioFileClip(audio_path).subclip(start, end)
-        final = final.set_audio(audio)
+        final = CompositeVideoClip([clip, subs]).set_audio(audio)
 
+        self._progress(92, "Rendering final MP4...")
         fname = self._sanitize(f"{title}_{style}.mp4")
         out_path = str(self.output_dir / fname)
-
         final.write_videofile(
-            out_path,
-            codec='libx264',
-            audio_codec='aac',
-            fps=30,
-            preset='medium',
-            bitrate='4000k',
-            threads=4,
-            logger=None,
+            out_path, codec='libx264', audio_codec='aac',
+            fps=30, preset='medium', bitrate='4000k',
+            threads=4, logger=None,
         )
 
-        for c in (video, final, audio):
+        for c in (clip, final, audio):
             c.close()
+        for f in [cut_path, cropped_path]:
+            if os.path.exists(f):
+                os.remove(f)
         self._progress(100, "Done! Saved to: " + out_path)
         return out_path
 
-    # ------------------------------------------------------------------
-    # Smart crop — face-tracking 9:16
-    # ------------------------------------------------------------------
+    def _cut_clip(self, video_path, start, end, out_path):
+        cmd = [
+            FFMPEG, '-y', '-loglevel', 'error',
+            '-i', video_path,
+            '-ss', f'{start:.3f}',
+            '-to', f'{end:.3f}',
+            '-c:v', 'libx264', '-preset', 'fast', '-crf', '20',
+            '-c:a', 'aac', '-b:a', '128k',
+            out_path,
+        ]
+        subprocess.run(cmd, check=True)
 
-    def _smart_crop(self, clip):
-        """Pre-compute face positions, then crop + resize each frame."""
-        fps = clip.fps
-        dur = clip.duration
-        total_frames = int(dur * fps)
+    def _reframe_vertical(self, in_path, out_path):
+        cap = cv2.VideoCapture(in_path)
+        src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
-        positions = self._precompute_face_positions(clip, total_frames, fps)
-        crop_w = clip.size[1] * 9.0 / 16.0   # width of the 9:16 window
+        target_ratio = 9.0 / 16.0
+        if target_ratio < src_w / src_h:
+            crop_h = src_h
+            crop_w = int(crop_h * target_ratio)
+        else:
+            crop_w = src_w
+            crop_h = int(crop_w / target_ratio)
+        crop_w = max(2, crop_w - (crop_w % 2))
+        crop_h = max(2, crop_h - (crop_h % 2))
 
-        def _crop_frame(get_frame, t):
-            frame = (get_frame(t) * 255).astype(np.uint8) if get_frame(t).max() <= 1.0 else get_frame(t).astype(np.uint8)
-            h, w = frame.shape[:2]
-            idx = min(int(t * fps), total_frames - 1)
-            cx, cy = positions.get(idx, (w // 2, h // 2))
+        silent_path = out_path + ".silent.mp4"
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        writer = cv2.VideoWriter(silent_path, fourcc, fps, (self.TARGET_W, self.TARGET_H))
 
-            x1 = max(0, int(cx - crop_w / 2))
-            x2 = min(w, x1 + int(crop_w))
-            if x2 - x1 < int(crop_w):
-                x1 = max(0, x2 - int(crop_w))
-            cropped = frame[:, x1:x1 + int(crop_w)]
-            return cv2.resize(cropped, (self.TARGET_W, self.TARGET_H))
-
-        return clip.fl(_crop_frame)
-
-    def _precompute_face_positions(self, clip, total_frames, fps):
-        """Scan video at 1 Hz intervals to find face centers.  Interpolate + smooth."""
+        # Precompute face centers at 1 fps intervals
         positions = {}
-        step = max(1, int(fps))
+        step = int(fps)
+        for idx in range(0, total, step):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ret, frame = cap.read()
+            if not ret:
+                break
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces = self._face_cascade.detectMultiScale(gray, 1.1, 5, minSize=(30, 30))
+            if len(faces) > 0:
+                x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
+                positions[idx] = (x + w // 2, y + h // 2)
 
-        for idx in range(0, total_frames, step):
-            t = idx / fps
-            frame = clip.get_frame(t)
-            if frame is None:
-                continue
-            frame = (frame * 255).astype(np.uint8) if frame.max() <= 1.0 else frame.astype(np.uint8)
-            center = self._detect_face(frame)
-            if center:
-                positions[idx] = center
+        cap.release()
 
-        w, h = clip.size
-        default = (w // 2, h // 2)
-        if not positions:
-            return {i: default for i in range(total_frames)}
-
-        # interpolate
-        all_pos = {}
+        default_center = (src_w // 2, src_h // 2)
         keys = sorted(positions.keys())
-        for i in range(total_frames):
-            if i in positions:
-                all_pos[i] = positions[i]
-            else:
-                prev = max([k for k in keys if k <= i] or [keys[0]])
-                nxt = min([k for k in keys if k >= i] or [keys[-1]])
-                if prev == nxt:
-                    all_pos[i] = positions[prev]
-                else:
-                    r = (i - prev) / (nxt - prev)
-                    all_pos[i] = (
-                        int(positions[prev][0] + r * (positions[nxt][0] - positions[prev][0])),
-                        int(positions[prev][1] + r * (positions[nxt][1] - positions[prev][1])),
-                    )
-        return self._smooth(all_pos)
+        last_center = default_center
 
-    def _detect_face(self, frame):
-        """Return (cx, cy) of the largest face, or None."""
-        gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-        faces = self._face_cascade.detectMultiScale(gray, 1.1, 5, minSize=(30, 30))
-        if not len(faces):
-            return None
-        x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
-        return (x + w // 2, y + h // 2)
+        cap = cv2.VideoCapture(in_path)
+        frame_idx = 0
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                break
 
-    @staticmethod
-    def _smooth(positions, window=5):
-        """Moving-average smoother for face trajectory."""
-        idxs = sorted(positions.keys())
-        xs = np.convolve([positions[i][0] for i in idxs], np.ones(window) / window, mode='same')
-        ys = np.convolve([positions[i][1] for i in idxs], np.ones(window) / window, mode='same')
-        return {i: (max(0, int(xs[j])), max(0, int(ys[j]))) for j, i in enumerate(idxs)}
+            if frame_idx in positions:
+                last_center = positions[frame_idx]
+            elif keys:
+                prev = max([k for k in keys if k <= frame_idx] or [keys[0]])
+                nxt = min([k for k in keys if k >= frame_idx] or [keys[-1]])
+                if prev != nxt:
+                    r = (frame_idx - prev) / (nxt - prev)
+                    cx = int(positions[prev][0] + r * (positions[nxt][0] - positions[prev][0]))
+                    cy = int(positions[prev][1] + r * (positions[nxt][1] - positions[prev][1]))
+                    last_center = (cx, cy)
+
+            cx, cy = last_center
+            x0 = max(0, min(src_w - crop_w, cx - crop_w // 2))
+            y0 = max(0, min(src_h - crop_h, cy - crop_h // 2))
+            cropped = frame[y0:y0 + crop_h, x0:x0 + crop_w]
+            resized = cv2.resize(cropped, (self.TARGET_W, self.TARGET_H))
+            writer.write(resized)
+            frame_idx += 1
+
+        cap.release()
+        writer.release()
+
+        cmd = [
+            FFMPEG, '-y', '-loglevel', 'error',
+            '-i', silent_path,
+            '-i', in_path,
+            '-c:v', 'copy',
+            '-c:a', 'aac', '-b:a', '128k',
+            '-map', '0:v:0', '-map', '1:a:0?',
+            '-shortest',
+            out_path,
+        ]
+        subprocess.run(cmd, check=True)
+        if os.path.exists(silent_path):
+            os.remove(silent_path)
 
     # ------------------------------------------------------------------
-    # Animated subtitles  (TikTok-style word-highlight)
+    # Animated subtitles (TikTok-style word-highlight)
     # ------------------------------------------------------------------
 
-    def _create_subtitles(self, segments, seg_start, seg_end, size):
-        """Return a VideoClip that renders animated word-highlight captions."""
+    def _create_subtitles(self, segments, seg_start, seg_end, size, opts=None):
         w, h = size
         words = self._collect_words(segments, seg_start, seg_end)
-
         if not words:
             return VideoClip(lambda t: np.zeros((h, w, 3), dtype=np.uint8), duration=seg_end - seg_start)
 
-        # shift timestamps relative to the clip
         for wd in words:
             wd['start'] -= seg_start
             wd['end'] -= seg_start
@@ -177,42 +189,40 @@ class ShortsEditor:
         dur = seg_end - seg_start
         font_path = self._font_path()
 
+        fs = opts.get('font_size', self.TARGET_W // 25)
+        fs = max(24, min(64, fs))
+        ly = int(h * opts.get('position_y', 0.82))
+        highlight_color = opts.get('highlight_color', '#FFD700')
+        bg_opacity = opts.get('bg_opacity', 160)
+
         def _color_frame(t):
             img = Image.new('RGB', (w, h), (0, 0, 0))
             draw = ImageDraw.Draw(img)
-
             line = self._active_line(lines, t)
             if not line:
                 return np.array(img, dtype=np.uint8)
-
             cur = self._current_word(line, t)
-            fs = max(32, w // 25)
             font = ImageFont.truetype(font_path, fs)
             bold = ImageFont.truetype(font_path, fs + 4)
-
             full = ' '.join(wd['word'] for wd in line)
             tw = draw.textlength(full, font=font)
             lh = fs + 10
-            ly = int(h * 0.82)
             lx = (w - tw) // 2
-
-            # background pill
             pad = 20
             overlay = Image.new('RGBA', (w, h), (0, 0, 0, 0))
             od = ImageDraw.Draw(overlay)
             od.rounded_rectangle(
                 [max(0, lx - pad), ly - 5, min(w, lx + tw + pad), ly + lh + 5],
-                radius=8, fill=(0, 0, 0, 160),
+                radius=8, fill=(0, 0, 0, bg_opacity),
             )
             img = Image.alpha_composite(img.convert('RGBA'), overlay).convert('RGB')
             draw = ImageDraw.Draw(img)
-
             x = lx
             for wd in line:
                 wt = wd['word']
                 ww = draw.textlength(wt + ' ', font=font)
                 if wd is cur:
-                    draw.text((x, ly - 2), wt, fill='#FFD700', font=bold)
+                    draw.text((x, ly - 2), wt, fill=highlight_color, font=bold)
                 elif wd['end'] <= t:
                     draw.text((x, ly), wt, fill='white', font=font)
                 x += ww
@@ -225,13 +235,11 @@ class ShortsEditor:
             if not line:
                 return np.array(mk, dtype=np.float64) / 255.0
             cur = self._current_word(line, t)
-            fs = max(32, w // 25)
             font = ImageFont.truetype(font_path, fs)
             bold = ImageFont.truetype(font_path, fs + 4)
             full = ' '.join(wd['word'] for wd in line)
             tw = md.textlength(full, font=font)
             lh = fs + 10
-            ly = int(h * 0.82)
             lx = (w - tw) // 2
             pad = 20
             md.rounded_rectangle(
@@ -247,7 +255,6 @@ class ShortsEditor:
 
     @staticmethod
     def _collect_words(segments, seg_start, seg_end):
-        """Flatten word entries that fall within the segment window."""
         out = []
         for seg in segments:
             if seg['end'] < seg_start or seg['start'] > seg_end:
@@ -259,7 +266,6 @@ class ShortsEditor:
 
     @staticmethod
     def _group_lines(words, frame_width, max_words=5, max_span=2.5, gap_thresh=0.4):
-        """Group sequential words into visual lines for subtitles."""
         if not words:
             return []
         lines, cur = [], []
@@ -292,10 +298,6 @@ class ShortsEditor:
                 return wd
         return line[-1] if line else None
 
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
-
     @staticmethod
     def _font_path():
         candidates = [
@@ -311,7 +313,7 @@ class ShortsEditor:
 
     @staticmethod
     def _sanitize(name):
-        for ch in '<>:"/\\|?*':
+        for ch in '<>:"/\\|?* ':
             name = name.replace(ch, '_')
         return name[:100]
 

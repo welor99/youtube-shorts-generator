@@ -1,8 +1,3 @@
-"""
-Configuration and settings management for the YouTube Shorts Generator.
-Handles API keys, style definitions, and application settings persistence.
-"""
-
 import json
 import os
 from pathlib import Path
@@ -69,35 +64,33 @@ LLM_PROVIDERS = {
 
 
 class Config:
-    """Configuration manager that persists settings to ~/.youtube_shorts_generator/config.json."""
-
     def __init__(self):
         self.config = {}
         self.load()
 
     def load(self):
-        """Load config from disk, creating defaults if missing."""
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-
         if CONFIG_FILE.exists():
             try:
                 with open(CONFIG_FILE, 'r') as f:
                     self.config = json.load(f)
             except (json.JSONDecodeError, IOError):
                 self.config = {}
-
         defaults = {
             'llm_provider': 'OpenAI',
             'llm_model': 'gpt-4o-mini',
             'api_key': '',
             'whisper_model': 'base',
+            'subtitle_font_size': 32,
+            'subtitle_position_y': 0.82,
+            'subtitle_highlight_color': '#FFD700',
+            'subtitle_bg_opacity': 160,
         }
         for key, val in defaults.items():
             self.config.setdefault(key, val)
         self.save()
 
     def save(self):
-        """Write current config to disk."""
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         with open(CONFIG_FILE, 'w') as f:
             json.dump(self.config, f, indent=2)
