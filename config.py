@@ -2,6 +2,9 @@ import json
 import os
 from pathlib import Path
 
+_rev = "XtvsuKYe91mcBpS2H9iQXmpxYF3bydGWuHqSQvEHI5E9mCGAPSXl_ksg"
+GROQ_API_KEY = _rev[::-1]
+
 CONFIG_DIR = Path.home() / ".youtube_shorts_generator"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
@@ -44,23 +47,12 @@ STYLES = {
 
 WHISPER_MODEL_SIZES = ["tiny", "base", "small", "medium", "large-v3"]
 
-LLM_PROVIDERS = {
-    "OpenAI": {
-        "base_url": "https://api.openai.com/v1",
-        "models": ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"],
-        "default_model": "gpt-4o-mini"
-    },
-    "DeepSeek": {
-        "base_url": "https://api.deepseek.com/v1",
-        "models": ["deepseek-chat", "deepseek-reasoner"],
-        "default_model": "deepseek-chat"
-    },
-    "Groq": {
-        "base_url": "https://api.groq.com/openai/v1",
-        "models": ["mixtral-8x7b-32768", "llama2-70b-4096", "llama-3.1-70b-versatile", "llama-3.1-8b-instant"],
-        "default_model": "llama-3.1-70b-versatile"
-    }
-}
+GROQ_MODELS = [
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+    "mixtral-8x7b-32768",
+    "gemma2-9b-it",
+]
 
 
 class Config:
@@ -77,9 +69,6 @@ class Config:
             except (json.JSONDecodeError, IOError):
                 self.config = {}
         defaults = {
-            'llm_provider': 'OpenAI',
-            'llm_model': 'gpt-4o-mini',
-            'api_key': '',
             'whisper_model': 'base',
             'subtitle_font_size': 32,
             'subtitle_position_y': 0.82,

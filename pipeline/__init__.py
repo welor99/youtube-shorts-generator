@@ -8,11 +8,7 @@ from pathlib import Path
 
 
 class ShortsPipeline:
-    def __init__(self, api_key="", llm_provider="OpenAI", llm_model=None,
-                 whisper_model="base", progress_callback=None):
-        self.api_key = api_key
-        self.llm_provider = llm_provider
-        self.llm_model = llm_model
+    def __init__(self, whisper_model="base", progress_callback=None):
         self.whisper_model = whisper_model
         self.pc = progress_callback or (lambda msg, pct: None)
         self.temp_dir = Path(tempfile.mkdtemp(prefix="ytshorts_"))
@@ -29,18 +25,8 @@ class ShortsPipeline:
             segments = tr.transcribe(audio_path)
 
             if mode == "auto":
-                if not self.api_key:
-                    raise RuntimeError(
-                        "Auto mode requires an API key. Configure it in Settings, "
-                        "or switch to Manual mode."
-                    )
-                self.pc("Analyzing transcript with AI...", 70)
-                an = SegmentAnalyzer(
-                    api_key=self.api_key,
-                    provider=self.llm_provider,
-                    model=self.llm_model,
-                    progress_callback=self.pc,
-                )
+                self.pc("Analyzing transcript with Groq AI...", 70)
+                an = SegmentAnalyzer(progress_callback=self.pc)
                 segment_info = an.find_best_segment(segments, style)
             else:
                 total_dur = segments[-1]['end'] if segments else 0
@@ -49,7 +35,7 @@ class ShortsPipeline:
                 if end <= start:
                     end = min(start + 60, total_dur)
                 segment_info = {'start': start, 'end': end, 'title': 'Custom Clip'}
-                self.pc(f"Manual mode: {start:.1f}s → {end:.1f}s", 70)
+                self.pc(f"Manual mode: {start:.1f}s - {end:.1f}s", 70)
 
             self.pc("Editing video...", 75)
             ed = ShortsEditor(output_dir="Output", progress_callback=self.pc)

@@ -2,10 +2,12 @@
 
 Desktop GUI app to generate YouTube Shorts from long-form videos. Built with CustomTkinter.
 
+**Groq AI is built-in — no API key needed, no setup required.**
+
 ## Features
 
-- **Auto Mode** — AI selects the best 30-60 second clip using an LLM (OpenAI/DeepSeek/Groq). Requires an API key.
-- **Manual Mode** — Choose exact start/end times yourself. No API key needed.
+- **Auto Mode** — Groq AI (Llama 3.3 70B) selects the best 30-60 second clip from the transcript. Works immediately, zero configuration.
+- **Manual Mode** — Choose exact start/end times yourself.
 - **Animated Word-Highlight Subtitles** — TikTok-style captions that highlight each word as it's spoken.
 - **Customizable Subtitles** — Adjust font size, position, highlight color, and background opacity.
 - **Face-Tracking Smart Crop** — Auto-crops to 9:16 portrait while keeping faces centered.
@@ -31,15 +33,8 @@ python main.py
 ```
 
 1. Paste a YouTube URL
-2. Select **Auto** (needs API key) or **Manual** (set start/end times)
+2. Select **Auto** (AI selects best clip) or **Manual** (set start/end times)
 3. Pick a style
 4. Click Generate
 
-## API Keys (Auto Mode Only)
-
-Auto mode needs an LLM API key. Supported providers:
-- **OpenAI** — https://platform.openai.com/api-keys
-- **DeepSeek** — https://platform.deepseek.com/api_keys
-- **Groq** — https://console.groq.com/keys (free tier available)
-
-Manual mode works without any API key.
+No API keys, no accounts, no configuration needed.

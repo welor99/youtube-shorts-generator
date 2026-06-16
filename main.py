@@ -6,7 +6,7 @@ import os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from config import Config, STYLES, LLM_PROVIDERS, WHISPER_MODEL_SIZES
+from config import Config, STYLES, WHISPER_MODEL_SIZES, GROQ_API_KEY
 from pipeline import ShortsPipeline
 
 ctk.set_appearance_mode("dark")
@@ -75,15 +75,15 @@ class SubtitleDialog(ctk.CTkToplevel):
 
 
 # ======================================================================
-# LLM Settings dialog
+# Whisper Settings dialog
 # ======================================================================
 
-class SettingsDialog(ctk.CTkToplevel):
+class WhisperDialog(ctk.CTkToplevel):
     def __init__(self, parent, config):
         super().__init__(parent)
         self.config = config
-        self.title("Settings")
-        self.geometry("520x470")
+        self.title("Whisper Model")
+        self.geometry("350x180")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
@@ -91,54 +91,16 @@ class SettingsDialog(ctk.CTkToplevel):
         self._load()
 
     def _build(self):
-        ctk.CTkLabel(self, text="LLM Provider:", anchor="w").pack(padx=20, pady=(20, 2), fill="x")
-        self.provider_var = ctk.StringVar()
-        self.provider_menu = ctk.CTkOptionMenu(
-            self, values=list(LLM_PROVIDERS), variable=self.provider_var,
-            command=self._on_provider_change,
-        )
-        self.provider_menu.pack(padx=20, pady=(0, 8), fill="x")
-
-        ctk.CTkLabel(self, text="Model:", anchor="w").pack(padx=20, pady=(2, 2), fill="x")
-        self.model_var = ctk.StringVar()
-        self.model_menu = ctk.CTkOptionMenu(self, values=[], variable=self.model_var)
-        self.model_menu.pack(padx=20, pady=(0, 8), fill="x")
-
-        ctk.CTkLabel(self, text="API Key:", anchor="w").pack(padx=20, pady=(2, 2), fill="x")
-        self.api_entry = ctk.CTkEntry(self, show="*", placeholder_text="sk-...")
-        self.api_entry.pack(padx=20, pady=(0, 8), fill="x")
-
-        ctk.CTkLabel(self, text="Whisper Model (larger = slower but more accurate):", anchor="w").pack(padx=20, pady=(2, 2), fill="x")
+        ctk.CTkLabel(self, text="Whisper Model (larger = slower but more accurate):",
+                      anchor="w", wraplength=300).pack(padx=20, pady=(20, 8), fill="x")
         self.whisper_var = ctk.StringVar(value="base")
         ctk.CTkOptionMenu(self, values=WHISPER_MODEL_SIZES, variable=self.whisper_var).pack(padx=20, pady=(0, 12), fill="x")
-
-        ctk.CTkButton(self, text="Save Settings", command=self._save).pack(pady=6)
-        info = (
-            "Auto mode requires an API key:\n"
-            "  OpenAI  \u2192 platform.openai.com/api-keys\n"
-            "  DeepSeek \u2192 platform.deepseek.com/api_keys\n"
-            "  Groq    \u2192 console.groq.com/keys"
-        )
-        ctk.CTkLabel(self, text=info, justify="left", font=("Arial", 11)).pack(padx=20, pady=(10, 0), anchor="w")
-
-    def _on_provider_change(self, provider):
-        models = LLM_PROVIDERS.get(provider, {}).get('models', [])
-        self.model_menu.configure(values=models)
-        if models:
-            self.model_var.set(LLM_PROVIDERS[provider].get('default_model', models[0]))
+        ctk.CTkButton(self, text="Save", command=self._save).pack(pady=6)
 
     def _load(self):
-        self.provider_var.set(self.config.get('llm_provider', 'OpenAI'))
-        self._on_provider_change(self.provider_var.get())
-        self.model_var.set(self.config.get('llm_model', ''))
-        self.api_entry.delete(0, 'end')
-        self.api_entry.insert(0, self.config.get('api_key', ''))
         self.whisper_var.set(self.config.get('whisper_model', 'base'))
 
     def _save(self):
-        self.config.set('llm_provider', self.provider_var.get())
-        self.config.set('llm_model', self.model_var.get())
-        self.config.set('api_key', self.api_entry.get())
         self.config.set('whisper_model', self.whisper_var.get())
         messagebox.showinfo("Settings", "Saved!")
         self.destroy()
@@ -153,8 +115,8 @@ class ShortsGeneratorApp(ctk.CTk):
         super().__init__()
         self.config = Config()
         self.title("YouTube Shorts Generator")
-        self.geometry("650x560")
-        self.minsize(600, 500)
+        self.geometry("650x520")
+        self.minsize(600, 460)
         self._center()
         self._build_ui()
         self._running = False
@@ -170,6 +132,12 @@ class ShortsGeneratorApp(ctk.CTk):
 
         ctk.CTkLabel(frame, text="YouTube Shorts Generator",
                       font=ctk.CTkFont(size=24, weight="bold")).pack(pady=(0, 18))
+
+        # Status: Groq AI is active
+        status_frame = ctk.CTkFrame(frame, fg_color="#1a3a1a")
+        status_frame.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(status_frame, text="Groq AI is active - no API key needed",
+                      font=ctk.CTkFont(size=12), text_color="#4CAF50").pack(pady=4)
 
         # URL
         ctk.CTkLabel(frame, text="YouTube Video URL:", anchor="w",
@@ -191,7 +159,6 @@ class ShortsGeneratorApp(ctk.CTk):
 
         # Manual time inputs
         self.manual_frame = ctk.CTkFrame(frame, fg_color="transparent")
-        self.manual_frame = ctk.CTkFrame(frame, fg_color="transparent")
         ctk.CTkLabel(self.manual_frame, text="Start (s):", font=ctk.CTkFont(size=12)).pack(side="left", padx=(0, 4))
         self.start_entry = ctk.CTkEntry(self.manual_frame, width=80, height=30, placeholder_text="0")
         self.start_entry.pack(side="left", padx=(0, 12))
@@ -209,15 +176,15 @@ class ShortsGeneratorApp(ctk.CTk):
                                               width=200, height=35)
         self.style_menu.pack(side="left", padx=(10, 0))
 
-        # Right-side buttons row
+        # Right-side buttons
         btn_row = ctk.CTkFrame(style_row, fg_color="transparent")
         btn_row.pack(side="right")
         self.subtitle_btn = ctk.CTkButton(btn_row, text="Aa Subtitles", width=100, height=35,
                                            command=self._open_subtitle_settings)
         self.subtitle_btn.pack(side="left", padx=(0, 6))
-        self.settings_btn = ctk.CTkButton(btn_row, text="\u2699 API", width=80, height=35,
-                                           command=self._open_settings)
-        self.settings_btn.pack(side="left")
+        self.whisper_btn = ctk.CTkButton(btn_row, text="Whisper Model", width=110, height=35,
+                                          command=self._open_whisper_settings)
+        self.whisper_btn.pack(side="left")
 
         # Generate button
         self.gen_btn = ctk.CTkButton(frame, text="Generate Short", height=50,
@@ -229,7 +196,7 @@ class ShortsGeneratorApp(ctk.CTk):
         self.progress = ctk.CTkProgressBar(frame)
         self.progress.pack(fill="x")
         self.progress.set(0)
-        self.status = ctk.CTkLabel(frame, text="Ready \u2014 paste a YouTube link and press Generate.",
+        self.status = ctk.CTkLabel(frame, text="Ready - paste a YouTube link and press Generate.",
                                     font=ctk.CTkFont(size=12), wraplength=560)
         self.status.pack(pady=(4, 0), anchor="w")
 
@@ -247,15 +214,11 @@ class ShortsGeneratorApp(ctk.CTk):
         else:
             self.manual_frame.pack_forget()
 
-    # ------------------------------------------------------------------
-    # Actions
-    # ------------------------------------------------------------------
-
-    def _open_settings(self):
-        SettingsDialog(self, self.config)
-
     def _open_subtitle_settings(self):
         SubtitleDialog(self, self.config)
+
+    def _open_whisper_settings(self):
+        WhisperDialog(self, self.config)
 
     def _start(self):
         url = self.url_entry.get().strip()
@@ -267,15 +230,6 @@ class ShortsGeneratorApp(ctk.CTk):
             return
 
         is_auto = "Auto" in self.mode_var.get()
-        api_key = self.config.get('api_key', '')
-
-        if is_auto and not api_key:
-            messagebox.showerror(
-                "API Key Required",
-                "Auto mode requires an API key for AI clip selection.\n\n"
-                "Go to Settings (\u2699 API) and add your key, or switch to Manual mode."
-            )
-            return
 
         if not is_auto:
             start_str = self.start_entry.get().strip()
@@ -318,9 +272,6 @@ class ShortsGeneratorApp(ctk.CTk):
             }
 
             pipe = ShortsPipeline(
-                api_key=self.config.get('api_key', ''),
-                llm_provider=self.config.get('llm_provider', 'OpenAI'),
-                llm_model=self.config.get('llm_model'),
                 whisper_model=self.config.get('whisper_model', 'base'),
                 progress_callback=self._progress,
             )
@@ -364,8 +315,8 @@ class ShortsGeneratorApp(ctk.CTk):
         self.url_entry.configure(state=st)
         self.mode_menu.configure(state=st)
         self.style_menu.configure(state=st)
-        self.settings_btn.configure(state=st)
         self.subtitle_btn.configure(state=st)
+        self.whisper_btn.configure(state=st)
         self.gen_btn.configure(text="Generate Short" if enabled else "Processing...", state=st)
 
     def _open_folder(self):
